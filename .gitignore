@@ -1,0 +1,21 @@
+# Environment / secrets
+.env
+*.env
+GEMINI_API_KEY*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Gradio
+gradio_cached_examples/
+flagged/
