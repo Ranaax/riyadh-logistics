@@ -17,10 +17,18 @@ for different actions - one needs a first branch, the other needs more
 capacity at a branch that already exists.
 
 So every district/point is classified:
-  - "coverage_gap":         distance_km > SERVICE_RADIUS_KM
-                             -> no branch within a reasonable service radius;
-                             candidate for a brand-new site. Ranked by
-                             gap_score (demand_weight x distance).
+  - "coverage_gap":         distance_km > SERVICE_RADIUS_KM AND demand_weight
+                             >= LOW_DEMAND_THRESHOLD -> no branch within a
+                             reasonable service radius, and enough demand to
+                             justify one; candidate for a brand-new site.
+                             Ranked by gap_score (demand_weight x distance).
+  - "low_priority":         distance_km > SERVICE_RADIUS_KM but demand_weight
+                             is below LOW_DEMAND_THRESHOLD -> genuinely far
+                             from any branch, but too thin to act on now.
+                             Kept as its own category rather than folded into
+                             coverage_gap or well_served, since it's neither:
+                             a store won't open where there's no demand just
+                             because the nearest branch is far.
   - "capacity_opportunity": within SERVICE_RADIUS_KM but demand_weight is
                              high -> already reachable, but demand likely
                              exceeds what one branch can efficiently serve;
@@ -45,6 +53,11 @@ SERVICE_RADIUS_KM = 5.0
 # Within the service radius, a demand_weight at/above this is high enough
 # that the existing single branch is likely undersized for local demand.
 HIGH_DEMAND_THRESHOLD = 0.75
+
+# Beyond the service radius, a demand_weight below this isn't enough to
+# justify a new site on its own - being far from a branch doesn't matter if
+# there's barely any demand there in the first place.
+LOW_DEMAND_THRESHOLD = 0.35
 
 
 def haversine_km(lat1, lon1, lat2, lon2):
@@ -139,15 +152,15 @@ def zone_for(lat, lon):
 
 
 def classify(distance_km, demand_weight):
-    """Bucket a district/point into coverage_gap / capacity_opportunity / well_served."""
+    """Bucket a district/point into coverage_gap / low_priority / capacity_opportunity / well_served."""
     if distance_km > SERVICE_RADIUS_KM:
-        return "coverage_gap"
+        return "coverage_gap" if demand_weight >= LOW_DEMAND_THRESHOLD else "low_priority"
     if demand_weight >= HIGH_DEMAND_THRESHOLD:
         return "capacity_opportunity"
     return "well_served"
 
 
-_CATEGORY_ORDER = {"coverage_gap": 0, "capacity_opportunity": 1, "well_served": 2}
+_CATEGORY_ORDER = {"coverage_gap": 0, "capacity_opportunity": 1, "well_served": 2, "low_priority": 3}
 
 
 def compute_gap_scores(clusters=None):

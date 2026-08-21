@@ -48,10 +48,13 @@ def compute_gap_score(lat: float, lon: float, demand_weight: float = 0.7) -> dic
         demand_weight: Relative demand weight from 0 to 1, default 0.7.
 
     Returns:
-        A dict with nearest_supply, distance_km, gap_score, and category
-        ("coverage_gap" if no branch is within the 5km service radius,
-        "capacity_opportunity" if it's reachable but demand is high,
-        "well_served" otherwise).
+        A dict with nearest_supply, distance_km, gap_score, and category:
+        "coverage_gap" (no branch within the 5km service radius, and enough
+        demand to justify a new site), "low_priority" (also no branch
+        within range, but demand is too low to act on - being far doesn't
+        matter if there's barely any demand there), "capacity_opportunity"
+        (reachable but demand is high), or "well_served" (reachable, not
+        high-demand).
     """
     return compute_gap_score_for_point(lat, lon, demand_weight)
 

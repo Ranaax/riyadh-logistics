@@ -14,7 +14,7 @@ os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"  # avoid a startup network
 import folium
 import gradio as gr
 import pandas as pd
-from gap_score import compute_gap_scores, ZONES, SERVICE_RADIUS_KM
+from gap_score import compute_gap_scores, ZONES, SERVICE_RADIUS_KM, LOW_DEMAND_THRESHOLD
 from data.riyadh_geo import SUPPLY_CLUSTERS
 from district_boundaries import get_boundary
 from agent import Advisor
@@ -39,17 +39,20 @@ COLOR_CAPACITY = "#9b6bd6"
 COLOR_SERVED = "#2ea968"
 COLOR_SUPPLY = "#4a7de0"
 COLOR_ACCENT = "#159c92"
+COLOR_LOW = "#9aa0ab"
 
 CATEGORY_STYLE = {
     # (marker color, folium icon) for each category, used on the map
     "coverage_gap": {"color": COLOR_GAP, "icon": "triangle-exclamation"},
     "capacity_opportunity": {"color": COLOR_CAPACITY, "icon": "arrow-up-right-dots"},
     "well_served": {"color": COLOR_SERVED, "icon": "check"},
+    "low_priority": {"color": COLOR_LOW, "icon": "clock"},
 }
 CATEGORY_LABEL = {
     "coverage_gap": "Coverage gap - candidate for a new site",
     "capacity_opportunity": "Capacity opportunity - already reachable, demand may exceed one branch",
     "well_served": "Well served",
+    "low_priority": "Low priority - far from a branch, but demand doesn't justify a new site yet",
 }
 
 
@@ -94,6 +97,7 @@ CUSTOM_CSS = """
     --shadow: 0 2px 14px rgba(20,20,20,0.06);
     --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
     --radius: 18px;
+    --accent: """ + COLOR_ACCENT + """;
 }
 :is(html.dark, body.dark) {
     --bg: #0b1119;
@@ -105,20 +109,61 @@ CUSTOM_CSS = """
 }
 .gradio-container { background: var(--bg) !important; }
 
-#header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.10em; text-transform: uppercase; color: var(--text-muted); }
 #header-block h1 { margin: 4px 0 0 0; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; color: var(--text) !important; }
+#header-block { max-width: calc(100% - 340px); }
+
+/* --- Top-right segmented pill nav (reference style): the tab bar sits
+   pinned top-right, always visible, active tab filled solid instead of
+   the plain top-border underline Gradio uses by default. The theme
+   toggle sits right after it as its own small round button - same
+   card/border styling, small gap - so the two read as one control
+   cluster without needing to be a single DOM element. --- */
+[role="tablist"] {
+    position: fixed !important;
+    top: 22px !important;
+    right: 92px !important;
+    left: auto !important;
+    z-index: 1000 !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    width: auto !important;
+    gap: 2px !important;
+    padding: 6px !important;
+    background: var(--card-bg) !important;
+    border: 1px solid var(--card-border) !important;
+    border-radius: 999px !important;
+    box-shadow: var(--shadow) !important;
+}
+[role="tablist"] [role="tab"] {
+    white-space: nowrap !important;
+    border-radius: 999px !important;
+    padding: 9px 18px !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    color: var(--text-muted) !important;
+    background: transparent !important;
+    border: none !important;
+    transition: background .15s, color .15s;
+}
+[role="tablist"] [role="tab"][aria-selected="true"] {
+    background: var(--accent) !important;
+    color: white !important;
+}
 
 #theme-toggle {
-    min-width: 46px !important; width: 46px; height: 46px;
-    border-radius: 50% !important;
+    position: fixed !important;
+    top: 22px !important;
+    right: 24px !important;
+    z-index: 1000 !important;
+    min-width: auto !important; width: auto !important; height: auto !important;
     border: 1px solid var(--card-border) !important;
     background: var(--card-bg) !important;
     color: var(--text) !important;
-    font-size: 19px;
-    padding: 0 !important;
-    box-shadow: var(--shadow);
-    align-self: flex-start;
+    font-size: 18px;
+    padding: 13px !important;
+    border-radius: 999px !important;
+    box-shadow: var(--shadow) !important;
 }
 
 .stat-strip { display: flex; gap: 14px; margin: 12px 0 4px 0; flex-wrap: wrap; }
@@ -166,18 +211,22 @@ CUSTOM_CSS = """
 .info-tip:hover .tip-box, .info-tip:focus .tip-box { visibility: visible; opacity: 1; transform: translateY(0); }
 
 .row-list { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-.row-list-head { display: grid; grid-template-columns: 180px 1fr 240px 90px; gap: 16px; padding: 10px 20px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); border-bottom: 1px solid var(--card-border); }
-.row-item { display: grid; grid-template-columns: 180px 1fr 240px 90px; align-items: center; gap: 16px; padding: 13px 20px; border-bottom: 1px solid var(--card-border); }
+.row-list-head { display: grid; grid-template-columns: 170px 90px 1fr 130px; gap: 16px; padding: 10px 20px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); border-bottom: 1px solid var(--card-border); }
+.row-item { display: grid; grid-template-columns: 170px 90px 1fr 130px; align-items: center; gap: 16px; padding: 13px 20px; border-bottom: 1px solid var(--card-border); }
 .row-item:last-child { border-bottom: none; }
 .row-item--clickable { cursor: pointer; transition: background .12s; }
 .row-item--clickable:hover { background: rgba(127,127,127,0.09); }
 .row-badge { display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid; border-radius: 999px; padding: 5px 14px; font-size: 12.5px; font-weight: 600; white-space: nowrap; width: fit-content; }
-.row-bar-wrap { display: flex; align-items: center; gap: 10px; }
-.row-bar-track { flex: 1; height: 8px; border-radius: 999px; background: var(--card-border); overflow: hidden; }
+/* Small, secondary - the badge + value carry the info that matters, this
+   bar is just a glance-able relative indicator. */
+.row-bar-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.row-bar-track { width: 100%; height: 4px; border-radius: 999px; background: var(--card-border); overflow: hidden; }
 .row-bar-fill { height: 100%; border-radius: 999px; }
-.row-pct { font-family: var(--font-mono); font-size: 12px; font-weight: 600; min-width: 34px; text-align: right; }
-.row-meta { font-size: 12.5px; color: var(--text-muted); line-height: 1.35; }
-.row-value { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text); text-align: right; }
+.row-pct { font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; }
+/* Nearest branch / distance and the raw score are the numbers people scan
+   for, so they get the size and weight the bar used to have. */
+.row-meta { font-size: 14.5px; color: var(--text); font-weight: 500; line-height: 1.35; }
+.row-value { font-family: var(--font-mono); font-size: 17px; font-weight: 700; color: var(--text); text-align: right; }
 .row-list-empty { padding: 24px; text-align: center; color: var(--text-muted); background: var(--card-bg); border: 1px solid var(--card-border); border-radius: var(--radius); }
 
 #legend-note {
@@ -190,6 +239,11 @@ CUSTOM_CSS = """
     color: var(--text-muted);
 }
 .gr-tabitem { padding-top: 12px; }
+
+.rounded-filter input, .rounded-filter select, .rounded-filter textarea,
+.rounded-filter [data-testid="dropdown"] {
+    border-radius: 14px !important;
+}
 
 /* Visually hidden but still mounted in the DOM (unlike Gradio's own
    visible=False, which unmounts the component) - JS in the row-list
@@ -234,12 +288,12 @@ def build_stat_strip(gdf, active_clusters):
 
 def build_breakdown_bar(gdf):
     """Signature element: every district counted exactly once, split into
-    the 3 action categories. Mirrors the reference's 'always the same
+    the 4 action categories. Mirrors the reference's 'always the same
     length, only the cuts move' idea - here, changing the courier filter
     changes which category a district lands in (since it changes what
     counts as 'nearby'), but the district count itself never changes."""
     total = len(gdf)
-    order = ["coverage_gap", "capacity_opportunity", "well_served"]
+    order = ["coverage_gap", "capacity_opportunity", "well_served", "low_priority"]
     counts = {cat: int((gdf["category"] == cat).sum()) for cat in order}
 
     segs = []
@@ -314,9 +368,16 @@ def build_row_list(df, value_col, color, value_label, trigger_id=None, show_zone
     of a bare data grid. If `trigger_id` is given, rows are clickable and
     write into that hidden textbox to drive the map focus (see
     focus_from_trigger / focus_candidate_from_trigger)."""
+    # demand_weight is its own headline column on the capacity table
+    # (value_col == "demand_weight" there) - showing it again in the meta
+    # line would just repeat the number on the right. Everywhere else
+    # (coverage gaps, candidate sites) it's not shown anywhere unless we
+    # add it here, so it goes into the meta line instead.
+    show_demand = value_col != "demand_weight"
+    meta_label = "DEMAND &middot; NEAREST BRANCH" if show_demand else "NEAREST BRANCH"
     head = (
         '<div class="row-list-head"><div>DISTRICT</div><div>SHARE OF MAX</div>'
-        f'<div>NEAREST BRANCH</div><div style="text-align:right">{value_label}</div></div>'
+        f'<div>{meta_label}</div><div style="text-align:right">{value_label}</div></div>'
     )
     if len(df) == 0:
         return f'<div class="row-list">{head}</div><div class="row-list-empty">No districts match the current filters.</div>'
@@ -327,8 +388,14 @@ def build_row_list(df, value_col, color, value_label, trigger_id=None, show_zone
         pct = round(100 * row[value_col] / max_val) if max_val else 0
         onclick = f' onclick="{_row_click_js(trigger_id, row["name"])}"' if trigger_id else ""
         clickable_cls = " row-item--clickable" if trigger_id else ""
-        meta = f'{row["zone"]} &middot; {row["nearest_supply"]} &middot; {row["distance_km"]} km' if show_zone \
-            else f'{row["nearest_supply"]} &middot; {row["distance_km"]} km'
+        meta_parts = []
+        if show_zone:
+            meta_parts.append(str(row["zone"]))
+        if show_demand:
+            meta_parts.append(f'demand {row["demand_weight"]}')
+        meta_parts.append(str(row["nearest_supply"]))
+        meta_parts.append(f'{row["distance_km"]} km')
+        meta = " &middot; ".join(meta_parts)
         rows_html.append(
             f'<div class="row-item{clickable_cls}"{onclick}>'
             f'<div class="row-badge" style="border-color:{color};color:{color}">{row["name"]}</div>'
@@ -349,6 +416,10 @@ def build_coverage_rows(gdf):
 
 def build_capacity_rows(gdf):
     return build_row_list(capacity_opportunity_table(gdf), "demand_weight", COLOR_CAPACITY, "DEMAND WEIGHT", trigger_id="sel-trigger")
+
+
+def build_low_priority_rows(gdf):
+    return build_row_list(low_priority_table(gdf), "gap_score", COLOR_LOW, "GAP SCORE", trigger_id="sel-trigger")
 
 
 def build_candidate_rows(sub):
@@ -445,6 +516,7 @@ def build_map(gdf, clusters, focus=None):
       <span style="color:{COLOR_GAP}">&#9679;</span> Coverage gap &mdash; candidate for a new site<br>
       <span style="color:{COLOR_CAPACITY}">&#9679;</span> Capacity opportunity &mdash; near a branch, demand may exceed it<br>
       <span style="color:{COLOR_SERVED}">&#9679;</span> Well served<br>
+      <span style="color:{COLOR_LOW}">&#9679;</span> Low priority &mdash; far, but demand too thin to act on<br>
       <span style="color:{COLOR_SUPPLY}">&#9632;</span> Existing logistics branch<br>
       <span style="font-size:11px;color:#777">Candidate new-site pins are on the 📍 Candidate sites tab</span>
     </div>"""
@@ -568,6 +640,11 @@ def capacity_opportunity_table(gdf):
     return gdf[gdf["category"] == "capacity_opportunity"][cols].reset_index(drop=True)
 
 
+def low_priority_table(gdf):
+    cols = ["name", "demand_weight", "nearest_supply", "distance_km", "gap_score"]
+    return gdf[gdf["category"] == "low_priority"][cols].reset_index(drop=True)
+
+
 def branches_table(clusters):
     return pd.DataFrame([{"name": c["name"], "company": c["company"], "note": c["note"]} for c in clusters])
 
@@ -582,6 +659,7 @@ def update_view(company):
         build_breakdown_bar(gdf),
         build_coverage_rows(gdf),
         build_capacity_rows(gdf),
+        build_low_priority_rows(gdf),
         branches_table(active_clusters),
     )
 
@@ -629,14 +707,17 @@ TOGGLE_JS = (
 )
 
 with gr.Blocks(title="Riyadh Logistics Gap Score", head=FONT_HEAD, theme=THEME, css=CUSTOM_CSS) as demo:
-    with gr.Row(elem_id="header-row"):
-        gr.HTML(
-            "<div id='header-block'>"
-            "<div class='eyebrow'>RIYADH &middot; LAST-MILE COVERAGE</div>"
-            "<h1>Riyadh micro-fulfillment site selection</h1>"
-            "</div>"
-        )
-        theme_btn = gr.Button("🌙", elem_id="theme-toggle")
+    gr.HTML(
+        "<div id='header-block'>"
+        "<div class='eyebrow'>RIYADH &middot; LAST-MILE COVERAGE</div>"
+        "<h1>Riyadh micro-fulfillment site selection</h1>"
+        "</div>"
+    )
+    # Docked above the liquid nav pill (see CSS) rather than in the header -
+    # the two are separate Gradio components (Tabs owns its tablist markup,
+    # nothing else can be injected inside it) but are positioned and
+    # revealed together so they read as one nav element.
+    theme_btn = gr.Button("🌙", elem_id="theme-toggle")
     theme_btn.click(None, [], [], js=TOGGLE_JS)
 
     with gr.Tabs():
@@ -649,13 +730,16 @@ with gr.Blocks(title="Riyadh Logistics Gap Score", head=FONT_HEAD, theme=THEME, 
                 value="All companies",
                 label="Filter by courier / fulfillment company",
                 info="Recomputes distances and every table below as if only this company's branches were live supply.",
+                elem_classes=["rounded-filter"],
             )
             map_html = gr.HTML(build_map(_gdf, SUPPLY_CLUSTERS))
             sel_trigger = gr.Textbox(elem_id="sel-trigger", container=False, show_label=False)
 
             gr.HTML(section_heading(
-                "Coverage gaps — no branch within 5km, candidates for a new site",
-                "Ranked by gap score (demand weight × distance to nearest branch). Highest = strongest candidate.",
+                "Coverage gaps — no branch within 5km, and enough demand to justify a new site",
+                f"Ranked by gap score (demand weight × distance to nearest branch). Highest = strongest candidate. "
+                f"Requires demand weight ≥ {LOW_DEMAND_THRESHOLD} — a district can't be a coverage gap on distance "
+                f"alone if there's barely any demand there; see Low priority below for that case.",
             ))
             coverage_rows = gr.HTML(build_coverage_rows(_gdf))
 
@@ -666,13 +750,21 @@ with gr.Blocks(title="Riyadh Logistics Gap Score", head=FONT_HEAD, theme=THEME, 
             ))
             capacity_rows = gr.HTML(build_capacity_rows(_gdf))
 
+            gr.HTML(section_heading(
+                "Low priority — far from a branch, but not enough demand to act on",
+                f"Distance-only would flag these as coverage gaps (no branch within 5km), but demand weight is "
+                f"below {LOW_DEMAND_THRESHOLD} — too thin to justify a new site on its own. Kept visible rather "
+                f"than dropped, in case demand grows here later.",
+            ))
+            low_priority_rows = gr.HTML(build_low_priority_rows(_gdf))
+
             gr.HTML(section_heading("Courier branches — current supply network"))
             branches_df = gr.Dataframe(branches_table(SUPPLY_CLUSTERS), wrap=True, elem_classes=["panel-card"])
 
             company_filter.change(
                 update_view,
                 inputs=company_filter,
-                outputs=[map_html, stat_strip, breakdown, coverage_rows, capacity_rows, branches_df],
+                outputs=[map_html, stat_strip, breakdown, coverage_rows, capacity_rows, low_priority_rows, branches_df],
             )
             sel_trigger.change(focus_from_trigger, inputs=[company_filter, sel_trigger], outputs=map_html)
             branches_df.select(focus_branch, inputs=company_filter, outputs=map_html)
@@ -680,10 +772,11 @@ with gr.Blocks(title="Riyadh Logistics Gap Score", head=FONT_HEAD, theme=THEME, 
         with gr.Tab("📍 Candidate sites"):
             gr.Markdown("### Candidate new-site pins")
             gr.Markdown(
-                "One proposed point per coverage-gap district (no branch within "
-                "5km) — see the 🗺️ Map tab for how a district lands in that "
-                "category in the first place. Filter by courier network and by "
-                "city zone/name to narrow the list."
+                f"One proposed point per coverage-gap district (no branch within "
+                f"{SERVICE_RADIUS_KM:.0f}km, and demand weight ≥ {LOW_DEMAND_THRESHOLD}) — see the 🗺️ Map tab for "
+                f"how a district lands in that category in the first place, and why some far districts don't "
+                f"qualify (Low priority there instead). Filter by courier network and by city zone/name to "
+                f"narrow the list."
             )
             cand_sub0, _cc0 = filtered_candidates("All companies", "All zones", "")
             cand_stat = gr.HTML(candidate_stat_html(cand_sub0))
@@ -691,13 +784,16 @@ with gr.Blocks(title="Riyadh Logistics Gap Score", head=FONT_HEAD, theme=THEME, 
                 cand_company = gr.Dropdown(
                     choices=COMPANY_CHOICES, value="All companies",
                     label="Filter by courier / fulfillment company",
+                    elem_classes=["rounded-filter"],
                 )
                 cand_zone = gr.Dropdown(
                     choices=ZONE_CHOICES, value="All zones",
                     label="Filter by location (city zone)",
+                    elem_classes=["rounded-filter"],
                 )
                 cand_search = gr.Textbox(
                     label="Search district name", placeholder="e.g. Nadheem",
+                    elem_classes=["rounded-filter"],
                 )
             cand_map = gr.HTML(build_candidate_map(cand_sub0, _cc0))
             cand_sel_trigger = gr.Textbox(elem_id="cand-sel-trigger", container=False, show_label=False)
