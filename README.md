@@ -15,12 +15,9 @@ GDP case study.
 
 | | |
 |---|---|
-| ![Dashboard overview](docs/screenshots/dashboard-overview.png) | ![Map with real district polygons](docs/screenshots/map-polygons.png) |
-| ![Coverage gaps table](docs/screenshots/coverage-gaps-table.png) | ![Capacity opportunities and low priority tables](docs/screenshots/capacity-low-priority.png) |
-| ![Advisor chat](docs/screenshots/advisor-chat.png) | |
-
-*(Drop your 5 screenshots into `docs/screenshots/` using the filenames
-above — see "Adding the screenshots" below.)*
+| ![Dashboard overview](docs/screenshots/dashboard-overview.webp) | ![Map with real district polygons](docs/screenshots/map-polygons.webp) |
+| ![Coverage gaps table](docs/screenshots/coverage-gaps-table.webp) | ![Capacity opportunities and low priority tables](docs/screenshots/capacity-low-priority.webp) |
+| ![Advisor chat](docs/screenshots/advisor-chat.webp) | |
 
 ## What it does
 
@@ -131,12 +128,3 @@ the underlying pipeline is inspectable either way.
   the project moves beyond a case-study submission.
 - These, plus the demand-weight point above, are worth stating openly
   rather than presenting the prototype as more precise than it is.
-
-## Adding the screenshots
-Save your 5 screenshots into `docs/screenshots/` with these filenames,
-then `git add docs/screenshots && git commit -m "Add README screenshots" && git push`:
-- `dashboard-overview.png` — header, stat strip, breakdown bar
-- `map-polygons.png` — the map with real district polygons colored by category
-- `coverage-gaps-table.png` — the Coverage gaps row-list
-- `capacity-low-priority.png` — Capacity opportunities + Low priority row-lists
-- `advisor-chat.png` — the Advisor chat tab in action
