@@ -71,8 +71,7 @@ retrieval (RAG), and Kontur population data processed with GeoPandas.
 
 ## Data sources
 - **District boundaries**: [homaily/Saudi-Arabia-Regions-Cities-and-Districts](https://github.com/homaily/Saudi-Arabia-Regions-Cities-and-Districts),
-  collected from maps.address.gov.sa. **GPL-2.0 licensed**, worth a look
-  before any further redistribution of this repo.
+  collected from maps.address.gov.sa (GPL-2.0).
 - **Population**: [Kontur Population: Saudi Arabia](https://data.humdata.org/dataset/kontur-population-saudi-arabia)
   (2026-12-01 release, CC BY 4.0), 400 m H3 hexagons overlaid on each
   district polygon by area.
