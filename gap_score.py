@@ -231,6 +231,65 @@ def compute_gap_score_for_point(lat, lon, demand_weight=0.7):
     return result
 
 
+# ---------------------------------------------------------------------------
+# Recommended new sites
+# ---------------------------------------------------------------------------
+# Every coverage_gap district doesn't need its own site: one site reaches every
+# district centre within SERVICE_RADIUS_KM. recommend_sites() picks sites
+# greedily - each round, the district centre whose 5km reach covers the most
+# still-uncovered people - and stops once the next site would reach fewer than
+# MIN_SITE_PEOPLE. Population per district is from data/district_population.json
+# (Kontur Population 2026-12-01, CC BY 4.0, summed inside each district polygon).
+import json as _json
+import os as _os
+
+_POP_PATH = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "data", "district_population.json")
+try:
+    with open(_POP_PATH, encoding="utf-8") as _f:
+        POPULATION = _json.load(_f)
+except FileNotFoundError:
+    POPULATION = {}
+
+# Mostly non-residential areas: the population grid still assigns people here,
+# so they're left out of both the people counted and the possible site spots.
+NOT_RESIDENTIAL = {"King Khalid International Airport", "2nd Industrial City", "King Abdullah City For Energy"}
+
+MIN_SITE_PEOPLE = 25000
+
+
+def recommend_sites(clusters=None, min_people=MIN_SITE_PEOPLE, radius_km=SERVICE_RADIUS_KM):
+    """Returns (DataFrame of ranked sites, total uncovered people)."""
+    df = compute_gap_scores(clusters)
+    gaps = df[(df["category"] == "coverage_gap") & (~df["name"].isin(NOT_RESIDENTIAL))]
+    uncovered = {r["name"]: (r["lat"], r["lon"], POPULATION.get(r["name"], 0)) for _, r in gaps.iterrows()}
+    total = sum(p for _, _, p in uncovered.values())
+    candidates = [(d["name"], d["lat"], d["lon"]) for d in DISTRICTS if d["name"] not in NOT_RESIDENTIAL]
+    sites, reached = [], 0
+    while uncovered:
+        best = None
+        for name, lat, lon in candidates:
+            covered = [n for n, (la, lo, _) in uncovered.items() if haversine_km(lat, lon, la, lo) <= radius_km]
+            people = sum(uncovered[n][2] for n in covered)
+            if best is None or people > best[0]:
+                best = (people, name, lat, lon, covered)
+        people, name, lat, lon, covered = best
+        if people < min_people:
+            break
+        reached += people
+        sites.append({
+            "rank": len(sites) + 1,
+            "site": name,
+            "lat": lat,
+            "lon": lon,
+            "covers": sorted(covered, key=lambda n: -uncovered[n][2]),
+            "people": int(people),
+            "cumulative_share": round(reached / total, 3) if total else 0.0,
+        })
+        for n in covered:
+            del uncovered[n]
+    return pd.DataFrame(sites), int(total)
+
+
 if __name__ == "__main__":
     df = compute_gap_scores()
     print(df[["name", "demand_weight", "nearest_supply", "distance_km", "gap_score", "category"]].to_string(index=False))

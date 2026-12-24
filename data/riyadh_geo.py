@@ -23,7 +23,7 @@ DISTRICTS = [
     {"name": "Al Olaya",       "lat": 24.6939, "lon": 46.6853, "demand_weight": 0.95},
     {"name": "King Fahd",      "lat": 24.7136, "lon": 46.6753, "demand_weight": 0.90},
     {"name": "Al Malaz",       "lat": 24.6600, "lon": 46.7443, "demand_weight": 0.80},
-    {"name": "Al Naseem",      "lat": 24.6900, "lon": 46.8100, "demand_weight": 0.70},
+    {"name": "Al Naseem",      "lat": 24.7324, "lon": 46.8352, "demand_weight": 0.70},
     {"name": "Al Yasmin",      "lat": 24.8250, "lon": 46.6350, "demand_weight": 0.85},
     {"name": "Al Narjis",      "lat": 24.8450, "lon": 46.6100, "demand_weight": 0.75},
     {"name": "Al Rawdah",      "lat": 24.6800, "lon": 46.7900, "demand_weight": 0.70},
@@ -35,7 +35,7 @@ DISTRICTS = [
     {"name": "Diriyah",        "lat": 24.7340, "lon": 46.5750, "demand_weight": 0.65},
     {"name": "Al Muruj",       "lat": 24.7600, "lon": 46.6500, "demand_weight": 0.80},
     {"name": "Hittin",         "lat": 24.7500, "lon": 46.5900, "demand_weight": 0.75},
-    {"name": "Al Qirawan",     "lat": 24.8800, "lon": 46.6300, "demand_weight": 0.65},
+    {"name": "Al Qirawan",     "lat": 24.8761, "lon": 46.5608, "demand_weight": 0.65},
     {"name": "Al Nakheel",     "lat": 24.7350, "lon": 46.6450, "demand_weight": 0.85},
     # Northeast Riyadh belt - previously missing entirely, which left a blank
     # quadrant on the map. Coordinates are geocoded district centroids
@@ -120,3 +120,25 @@ SUPPLY_CLUSTERS = [
     {"name": "Aramex (Al Yarmouk)",          "company": "Aramex", "lat": 24.8090, "lon": 46.7850,
      "note": "Imam Abdullah Ibn Saud Ibn Abdulaziz Rd, Al Yarmouk district"},
 ]
+
+
+# Rest of Riyadh city's districts (150 more, 187 in total), loaded from
+# extra_district_boundaries.geojson. Unlike the hand-set weights above, their
+# demand_weight comes from population density: people per km2 from Kontur
+# Population (2026-12-01, CC BY 4.0) summed inside each district polygon, then
+# mapped onto the same 0-1 scale as the weights above by percentile (districts
+# under 300 people/km2 get 0.05-0.2).
+import json as _json
+import os as _os
+
+_EXTRA = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "extra_district_boundaries.geojson")
+try:
+    with open(_EXTRA, encoding="utf-8") as _f:
+        _known = {d["name"] for d in DISTRICTS}
+        for _ft in _json.load(_f)["features"]:
+            _p = _ft["properties"]
+            if "demand_weight" in _p and _p["name"] not in _known:
+                DISTRICTS.append({"name": _p["name"], "lat": _p["lat"], "lon": _p["lon"],
+                                  "demand_weight": _p["demand_weight"]})
+except FileNotFoundError:
+    pass

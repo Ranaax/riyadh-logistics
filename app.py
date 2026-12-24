@@ -15,10 +15,18 @@ import folium
 import gradio as gr
 import pandas as pd
 from gap_score import compute_gap_scores, ZONES, SERVICE_RADIUS_KM, LOW_DEMAND_THRESHOLD
+from gap_score import recommend_sites, MIN_SITE_PEOPLE
 from data.riyadh_geo import SUPPLY_CLUSTERS
 from district_boundaries import get_boundary
 from agent import Advisor
 
+import spaces
+@spaces.GPU
+def _warmup():
+    """Unused — exists only so ZeroGPU's startup check finds a GPU function.
+    This app doesn't actually need a GPU; the platform just requires one."""
+    return True
+       
 advisor = Advisor()
 _gdf = compute_gap_scores()
 
@@ -249,7 +257,7 @@ CUSTOM_CSS = """
    visible=False, which unmounts the component) - JS in the row-list
    onclick handlers needs a real <textarea> to write into and dispatch an
    'input' event on. */
-#sel-trigger, #cand-sel-trigger { display: none !important; }
+#sel-trigger, #cand-sel-trigger, #site-trigger { display: none !important; }
 """
 
 
@@ -425,6 +433,17 @@ def build_low_priority_rows(gdf):
 def build_candidate_rows(sub):
     return build_row_list(candidate_sites_table(sub), "gap_score", COLOR_GAP, "GAP SCORE", trigger_id="cand-sel-trigger", show_zone=True)
 
+def make_map(center, zoom):
+    key = os.environ.get("CARTO_KEY")
+    if key:
+        m = folium.Map(location=center, zoom_start=zoom, tiles=None, control_scale=True)
+        folium.TileLayer(
+            tiles=f"https://basemaps.cartocdn.com/rastertiles/light_all/{{z}}/{{x}}/{{y}}{{r}}.png?key={key}",
+            attr='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            name="Positron",
+        ).add_to(m)
+        return m
+    return folium.Map(location=center, zoom_start=zoom, tiles="OpenStreetMap", control_scale=True)
 
 def build_map(gdf, clusters, focus=None):
     """`focus`, if given, is {"lat", "lon", "name", "kind": "district"|"branch"} -
@@ -432,10 +451,11 @@ def build_map(gdf, clusters, focus=None):
     clicking a row in one of the tables below visibly selects it on the map.
     """
     if focus:
-        center, zoom = [focus["lat"], focus["lon"]], 14
+        center, zoom = [focus["lat"], focus["lon"]], (12 if focus.get("kind") == "site" else 14)
     else:
         center, zoom = [24.71, 46.68], 10
-    m = folium.Map(location=center, zoom_start=zoom, tiles="CartoDB positron", control_scale=True)
+    m = make_map(center, zoom)
+    site_mode = bool(focus) and focus.get("kind") == "site"
 
     # Scale marker size within each category on its own metric, so a
     # capacity_opportunity district isn't sized by a distance-driven score
@@ -452,7 +472,11 @@ def build_map(gdf, clusters, focus=None):
             ratio = row["demand_weight"] / max_demand
         else:
             ratio = 0.3
-        is_focused = bool(focus) and focus.get("kind") == "district" and focus.get("name") == row["name"]
+        is_focused = bool(focus) and (
+            (focus.get("kind") == "district" and focus.get("name") == row["name"])
+            or (focus.get("kind") == "site" and row["name"] in focus.get("covers", []))
+        )
+        show_popup = is_focused and focus.get("kind") == "district"
         popup_html = (
             f"<div style='font-family:Inter,sans-serif;min-width:190px'>"
             f"<b style='font-size:14px'>{row['name']}</b><br>"
@@ -472,14 +496,14 @@ def build_map(gdf, clusters, focus=None):
             # area", so no artificial size-scaling hack is needed here.
             folium.GeoJson(
                 {"type": "Feature", "geometry": boundary, "properties": {}},
-                style_function=lambda _f, color=color, is_focused=is_focused: {
+                style_function=lambda _f, color=color, is_focused=is_focused, site_mode=site_mode: {
                     "fillColor": color,
                     "color": color,
                     "weight": 3 if is_focused else 1.2,
-                    "fillOpacity": 0.5 if is_focused else 0.35,
+                    "fillOpacity": 0.55 if is_focused else (0.05 if site_mode else 0.35),
                 },
                 highlight_function=lambda _f, color=color: {"fillOpacity": 0.6, "weight": 3},
-                popup=folium.Popup(popup_html, max_width=260, show=is_focused),
+                popup=folium.Popup(popup_html, max_width=260, show=show_popup),
                 tooltip=f"{row['name']} — {CATEGORY_LABEL[row['category']]}",
             ).add_to(m)
         else:
@@ -489,8 +513,8 @@ def build_map(gdf, clusters, focus=None):
             folium.CircleMarker(
                 location=[row["lat"], row["lon"]],
                 radius=8 + 10 * ratio,
-                color=color, weight=3 if is_focused else 2, fill=True, fill_color=color, fill_opacity=0.65,
-                popup=folium.Popup(popup_html, max_width=260, show=is_focused),
+                color=color, weight=3 if is_focused else 2, fill=True, fill_color=color, fill_opacity=0.65 if (is_focused or not site_mode) else 0.15,
+                popup=folium.Popup(popup_html, max_width=260, show=show_popup),
                 tooltip=f"{row['name']} — {CATEGORY_LABEL[row['category']]} (no boundary data, showing centroid)",
             ).add_to(m)
 
@@ -507,6 +531,30 @@ def build_map(gdf, clusters, focus=None):
             tooltip=c["name"],
         ).add_to(m)
 
+    if focus and focus.get("kind") == "site":
+        # Recommended site selected in the list: draw its 5km reach and mark it.
+        folium.Circle(
+            location=[focus["lat"], focus["lon"]],
+            radius=SERVICE_RADIUS_KM * 1000,
+            color=COLOR_ACCENT, weight=2, dash_array="6 6",
+            fill=True, fill_color=COLOR_ACCENT, fill_opacity=0.08,
+        ).add_to(m)
+        covers = focus.get("covers", [])
+        folium.Marker(
+            location=[focus["lat"], focus["lon"]],
+            icon=folium.Icon(color="green", icon="star", prefix="fa"),
+            popup=folium.Popup(
+                f"<div style='font-family:Inter,sans-serif;min-width:200px'>"
+                f"<b style='font-size:14px'>#{focus.get('rank')} New site near {focus['name']}</b><br>"
+                f"<span style='color:#555'>Reaches {focus.get('people', 0):,} people in {len(covers)} districts "
+                f"within {SERVICE_RADIUS_KM:.0f}km:</span><br>"
+                f"<span style='color:#555'>{', '.join(covers)}</span></div>",
+                max_width=300, show=False,
+            ),
+            tooltip=f"New site near {focus['name']}",
+        ).add_to(m)
+
+
     legend = f"""
     <div style="position: fixed; bottom: 30px; left: 30px; z-index:9999;
                 background: white; padding: 12px 16px; border-radius: 10px;
@@ -520,7 +568,8 @@ def build_map(gdf, clusters, focus=None):
       <span style="color:{COLOR_SUPPLY}">&#9632;</span> Existing logistics branch<br>
       <span style="font-size:11px;color:#777">Candidate new-site pins are on the 📍 Candidate sites tab</span>
     </div>"""
-    m.get_root().html.add_child(folium.Element(legend))
+    if not site_mode:
+        m.get_root().html.add_child(folium.Element(legend))
     return m._repr_html_()
 
 
@@ -529,15 +578,19 @@ def build_candidate_map(cand_rows, clusters, focus=None):
     filtered) coverage-gap rows in `cand_rows`, plus the demand-point circle
     they're derived from and the existing branches for context."""
     if focus:
-        center, zoom = [focus["lat"], focus["lon"]], 14
+        center, zoom = [focus["lat"], focus["lon"]], (12 if focus.get("kind") == "site" else 14)
     else:
         center, zoom = [24.71, 46.68], 10
-    m = folium.Map(location=center, zoom_start=zoom, tiles="CartoDB positron", control_scale=True)
+    m = make_map(center, zoom)
 
     max_gap = cand_rows["gap_score"].max() if len(cand_rows) else None
     for _, row in cand_rows.iterrows():
         ratio = (row["gap_score"] / max_gap) if max_gap else 0.5
-        is_focused = bool(focus) and focus.get("kind") == "district" and focus.get("name") == row["name"]
+        is_focused = bool(focus) and (
+            (focus.get("kind") == "district" and focus.get("name") == row["name"])
+            or (focus.get("kind") == "site" and row["name"] in focus.get("covers", []))
+        )
+        show_popup = is_focused and focus.get("kind") == "district"
         boundary = get_boundary(row["name"])
         if boundary is not None:
             folium.GeoJson(
@@ -649,6 +702,56 @@ def branches_table(clusters):
     return pd.DataFrame([{"name": c["name"], "company": c["company"], "note": c["note"]} for c in clusters])
 
 
+def build_site_rows(clusters):
+    """Ranked list of recommended new sites (see gap_score.recommend_sites)."""
+    sites, total = recommend_sites(clusters)
+    head = (
+        '<div class="row-list-head"><div>NEW SITE NEAR</div><div>SHARE REACHED</div>'
+        '<div>DISTRICTS IT COVERS (WITHIN 5KM)</div><div style="text-align:right">PEOPLE REACHED</div></div>'
+    )
+    if sites.empty:
+        return f'<div class="row-list">{head}</div><div class="row-list-empty">No new site would reach {MIN_SITE_PEOPLE:,} people or more.</div>'
+    rows = [head]
+    for _, s in sites.iterrows():
+        pct = round(100 * s["cumulative_share"])
+        covers = list(s["covers"])
+        shown = ", ".join(covers[:4]) + (f" +{len(covers) - 4} more" if len(covers) > 4 else "")
+        rows.append(
+            f'<div class="row-item row-item--clickable" onclick="{_row_click_js("site-trigger", s["site"])}'
+            "var mm=document.getElementById('main-map');if(mm){mm.scrollIntoView({behavior:'smooth',block:'center'});}\">"
+            f'<div class="row-badge" style="border-color:{COLOR_ACCENT};color:{COLOR_ACCENT}">#{s["rank"]} {s["site"]}</div>'
+            f'<div class="row-bar-wrap">'
+            f'<div class="row-bar-track"><div class="row-bar-fill" style="width:{pct}%;background:{COLOR_ACCENT}"></div></div>'
+            f'<span class="row-pct" style="color:{COLOR_ACCENT}">{pct}% total</span>'
+            f'</div>'
+            f'<div class="row-meta">{shown}</div>'
+            f'<div class="row-value">{s["people"]:,}</div>'
+            f'</div>'
+        )
+    summary = (
+        f'<div class="stat-caption" style="margin:0 0 10px 2px">{len(sites)} sites reach '
+        f'{round(100 * sites["cumulative_share"].iloc[-1])}% of the {total:,} people in coverage-gap districts. '
+        f'Sites stop once the next one would reach fewer than {MIN_SITE_PEOPLE:,} people. '
+        f'<b>Click a site to see its 5km reach on the map.</b></div>'
+    )
+    return summary + f'<div class="row-list">{"".join(rows)}</div>'
+
+
+def focus_site(company, value):
+    """Handler for the hidden #site-trigger textbox: shows a recommended site's
+    5km reach on the map and highlights the districts it covers."""
+    gdf, active_clusters = _current(company)
+    name = value.split(":", 1)[1].split("::")[0] if value and ":" in value else None
+    sites, _ = recommend_sites(_clusters_for(company))
+    row = sites[sites["site"] == name] if (name and not sites.empty) else sites.iloc[0:0]
+    if row.empty:
+        return build_map(gdf, active_clusters)
+    s = row.iloc[0]
+    focus = {"lat": s["lat"], "lon": s["lon"], "name": s["site"], "kind": "site",
+             "covers": list(s["covers"]), "people": int(s["people"]), "rank": int(s["rank"])}
+    return build_map(gdf, active_clusters, focus=focus)
+
+
 def update_view(company):
     clusters = _clusters_for(company)
     gdf = compute_gap_scores(clusters)
@@ -661,6 +764,7 @@ def update_view(company):
         build_capacity_rows(gdf),
         build_low_priority_rows(gdf),
         branches_table(active_clusters),
+        build_site_rows(clusters),
     )
 
 
@@ -732,8 +836,17 @@ with gr.Blocks(title="Riyadh Logistics Gap Score", head=FONT_HEAD, theme=THEME, 
                 info="Recomputes distances and every table below as if only this company's branches were live supply.",
                 elem_classes=["rounded-filter"],
             )
-            map_html = gr.HTML(build_map(_gdf, SUPPLY_CLUSTERS))
+            map_html = gr.HTML(build_map(_gdf, SUPPLY_CLUSTERS), elem_id="main-map")
             sel_trigger = gr.Textbox(elem_id="sel-trigger", container=False, show_label=False)
+            gr.HTML(section_heading(
+                "Recommended new sites — the fewest sites that bring a branch within 5km of the most people",
+                "One site reaches every district centre within 5km, so neighbouring coverage gaps share a site. "
+                "Each round picks the district centre that reaches the most people still without a branch nearby. "
+                "Population: Kontur Population (Dec 2026, CC BY 4.0). The airport and industrial districts are left out.",
+            ))
+            sites_rows = gr.HTML(build_site_rows(None))
+            site_trigger = gr.Textbox(elem_id="site-trigger", container=False, show_label=False)
+            site_trigger.change(focus_site, inputs=[company_filter, site_trigger], outputs=map_html)
 
             gr.HTML(section_heading(
                 "Coverage gaps — no branch within 5km, and enough demand to justify a new site",
@@ -764,7 +877,7 @@ with gr.Blocks(title="Riyadh Logistics Gap Score", head=FONT_HEAD, theme=THEME, 
             company_filter.change(
                 update_view,
                 inputs=company_filter,
-                outputs=[map_html, stat_strip, breakdown, coverage_rows, capacity_rows, low_priority_rows, branches_df],
+                outputs=[map_html, stat_strip, breakdown, coverage_rows, capacity_rows, low_priority_rows, branches_df, sites_rows],
             )
             sel_trigger.change(focus_from_trigger, inputs=[company_filter, sel_trigger], outputs=map_html)
             branches_df.select(focus_branch, inputs=company_filter, outputs=map_html)

@@ -1,5 +1,6 @@
 gradio>=4.0
 pandas
 folium
-google-generativeai
+google-genai
 python-dotenv
+spaces

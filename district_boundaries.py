@@ -13,29 +13,28 @@ against the lat/lon already stored in DISTRICTS. Two districts split into
 "East"/"West" halves in the source data are merged into a single
 MultiPolygon feature here (Umm Al Hamam) so app.py only needs one lookup.
 
-Coverage: 34 of 37 districts matched to a real polygon. Three did not, and
-still fall back to the circle marker in app.py:
+Coverage: all 187 scored districts have a real polygon.
 
-  - "Al Naseem": the source splits this into "East Naseem" and "West Naseem"
-    districts, and our stored point sits 4-7km from both centroids - not
-    close enough to confidently pick one, and merging both into a MultiPolygon
-    would misrepresent a single named point as spanning two named districts.
-    Left unmatched rather than guessed.
-  - "Diriyah": not present under Riyadh city (city_id 3) in this dataset at
-    all - Diriyah is its own separate municipality/city, not a district of
-    Riyadh proper, so it's out of scope for a "Riyadh city districts" file.
-  - "King Salman Neighborhood": formed in 2023 from a merger of Al Wahah and
-    Salahuddin (per riyadh_geo.py's own comment on that entry). This dataset
-    predates the merge and still lists the two pre-merger districts.
+  - The original 37 districts: 34 come from riyadh_district_boundaries.geojson.
+    The other 3 come from extra_district_boundaries.geojson:
+      * "King Salman Neighborhood" = Al Wahah + Salahuddin merged (the
+        dataset predates the 2023 merger).
+      * "Al Naseem" = East Naseem + West Naseem merged. The stored point was
+        moved to sit between them.
+      * "Diriyah" = "Al Diriyah Dist." from the Ad Dir'iyah municipality
+        (it is not under Riyadh city, city_id 3, in the source data).
+  - 150 more Riyadh city districts also live in
+    extra_district_boundaries.geojson, simplified (Douglas-Peucker,
+    0.00005 deg) and rounded to 5 decimals. Each one carries its own
+    lat/lon, population and demand_weight, and data/riyadh_geo.py adds them
+    to DISTRICTS on import.
 
-Bonus finding from the matching process, unrelated to boundaries but worth
-fixing separately: DISTRICTS' "Al Qirawan" point (24.8800, 46.6300) is
-~8.6km from the real "Al Qairawan Dist." polygon centroid (~24.857, 46.549).
-For comparison, SUPPLY_CLUSTERS' "Naqel Express (Al Qirawan)" entry
-(24.847199, 46.563751) lines up with the real district much better - so the
-*demand* point for Al Qirawan looks miscoded relative to the *supply* point
-of the same name in the same file. Not fixed here since it's a data issue
-in riyadh_geo.py, not a boundaries/visualization one.
+Population: Kontur Population dataset for Saudi Arabia (2026-12-01,
+CC BY 4.0, 400 m H3 hexagons), overlaid on each district polygon by area.
+The new districts' demand_weight comes from their population density,
+mapped onto the spread of the original 37 hand-set weights.
+
+The Al Qirawan demand point was also moved onto the real district.
 """
 import json
 import os
@@ -75,3 +74,18 @@ def get_boundary(name):
     a confidently-matched boundary for it - callers should fall back to a
     circle marker at the district's lat/lon in that case."""
     return BOUNDARIES.get(name)
+
+
+# Boundaries for the 3 districts the main file can't match (Al Naseem = East + West
+# Naseem merged, King Salman Neighborhood = Al Wahah + Salahuddin merged, Diriyah from
+# the Ad Dir'iyah city list). Same source dataset as above.
+_EXTRA_PATH = os.path.join(os.path.dirname(__file__), "extra_district_boundaries.geojson")
+try:
+    with open(_EXTRA_PATH, encoding="utf-8") as _f:
+        BOUNDARIES.update({
+            feature["properties"]["name"]: feature["geometry"]
+            for feature in json.load(_f)["features"]
+            if feature["properties"]["name"] not in BOUNDARIES
+        })
+except FileNotFoundError:
+    pass

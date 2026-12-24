@@ -8,9 +8,9 @@ Advisor Agent: RAG + Tool Use (Gemini).
   guessing a number in text. Uses Gemini's automatic function calling.
 
 Requires a GEMINI_API_KEY environment variable to actually generate
-answers. Without one, `answer()` still returns the retrieved sources and a
-formatted (non-LLM) fallback, so the retrieval + tool pipeline is inspectable
-even offline.
+answers. Without one, or if the Gemini call fails, `answer()` still returns
+the retrieved sources and a formatted (non-LLM) fallback.
+Optional: GEMINI_MODEL to pick another model without editing code.
 
 Get a free API key at: https://aistudio.google.com/apikey
 """
@@ -20,9 +20,11 @@ from gap_score import compute_gap_score_for_point, compute_gap_scores
 
 try:
     from dotenv import load_dotenv
-    load_dotenv()  # reads .env in the project folder, if present
+    load_dotenv()
 except ImportError:
-    pass  # dotenv not installed - GEMINI_API_KEY can still be set manually
+    pass
+
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 SYSTEM_PROMPT = (
     "You are a logistics site-selection advisor for Riyadh, Saudi Arabia. "
@@ -63,8 +65,8 @@ def get_top_gap_locations(top_n: int = 5) -> list:
     """Get the highest-priority Riyadh districts for a NEW micro-fulfillment
     site - places with no branch within the service radius at all.
 
-    Use this whenever the user asks a general question like "where should
-    we build next", "what's the most underserved area", or "which location
+    Use this whenever the user asks a general question like "where should we
+    build next", "what's the most underserved area", or "which location
     needs it most" - rather than guessing an answer from market commentary.
     Do NOT use this for districts that already have a nearby branch but high
     demand - that's a capacity question, use get_capacity_opportunities.
@@ -83,8 +85,8 @@ def get_top_gap_locations(top_n: int = 5) -> list:
 
 def get_capacity_opportunities(top_n: int = 5) -> list:
     """Get Riyadh districts that already have a branch within the service
-    radius but whose demand is high enough that the branch may be
-    undersized - candidates for EXPANDING capacity, not opening a new site.
+    radius but whose demand is high enough that the branch may be undersized
+    - candidates for EXPANDING capacity, not opening a new site.
 
     Use this for questions like "where might an existing branch be
     oversaturated", "which served areas still need more capacity", or
@@ -113,38 +115,43 @@ class Advisor:
         context = "\n\n".join(f"[{s['source']}]: {s['text']}" for s in sources)
         return sources, context
 
+    def _fallback(self, question, context, reason):
+        df = compute_gap_scores()
+        top_gaps = df[df["category"] == "coverage_gap"].head(3)
+        top_capacity = df[df["category"] == "capacity_opportunity"].head(3)
+        return (
+            f"[{reason} - showing retrieval + tool pipeline output directly]\n\n"
+            f"Top retrieved sources for: \"{question}\"\n{context}\n\n"
+            f"Top coverage gaps (candidates for a new site):\n"
+            f"{top_gaps[['name','gap_score','nearest_supply']].to_string(index=False)}\n\n"
+            f"Top capacity opportunities (already near a branch, high demand):\n"
+            f"{top_capacity[['name','demand_weight','nearest_supply']].to_string(index=False)}"
+        )
+
     def answer(self, question):
         sources, context = self._build_context(question)
         api_key = os.environ.get("GEMINI_API_KEY")
-
         if not api_key:
-            # Offline fallback: show the pipeline is working without an LLM call.
-            df = compute_gap_scores()
-            top_gaps = df[df["category"] == "coverage_gap"].head(3)
-            top_capacity = df[df["category"] == "capacity_opportunity"].head(3)
-            fallback = (
-                "[No GEMINI_API_KEY set - showing retrieval + tool pipeline "
-                "output directly]\n\n"
-                f"Top retrieved sources for: \"{question}\"\n{context}\n\n"
-                f"Top coverage gaps (candidates for a new site):\n"
-                f"{top_gaps[['name','gap_score','nearest_supply']].to_string(index=False)}\n\n"
-                f"Top capacity opportunities (already near a branch, high demand):\n"
-                f"{top_capacity[['name','demand_weight','nearest_supply']].to_string(index=False)}"
+            return self._fallback(question, context, "No GEMINI_API_KEY set"), sources
+
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=api_key)
+            chat = client.chats.create(
+                model=MODEL,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    tools=[compute_gap_score, get_top_gap_locations, get_capacity_opportunities],
+                ),
             )
-            return fallback, sources
-
-        import google.generativeai as genai
-        genai.configure(api_key=api_key)
-
-        model = genai.GenerativeModel(
-            model_name="gemini-2.5-flash",
-            system_instruction=SYSTEM_PROMPT,
-            tools=[compute_gap_score, get_top_gap_locations, get_capacity_opportunities],
-        )
-        chat = model.start_chat(enable_automatic_function_calling=True)
-        prompt = f"Source snippets:\n{context}\n\nUser question: {question}"
-        response = chat.send_message(prompt)
-        return response.text, sources
+            prompt = f"Source snippets:\n{context}\n\nUser question: {question}"
+            response = chat.send_message(prompt)
+            return response.text, sources
+        except Exception as e:
+            print(f"Gemini call failed ({MODEL}): {e}")
+            return self._fallback(question, context, "The AI model is unavailable right now"), sources
 
 
 if __name__ == "__main__":
