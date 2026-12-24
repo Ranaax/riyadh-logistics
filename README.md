@@ -65,64 +65,9 @@ rather than inventing numbers. Works with **no API key** too: it falls back
 to a raw retrieval + tool-call printout, so the pipeline is inspectable
 either way.
 
-## Run locally (Windows)
-
-```bat
-cd riyadh-logistics
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-copy .env.example .env
-```
-Open `.env` and paste your real key in place of `your_key_here`. `.env`
-is listed in `.gitignore`, so it never gets pushed to GitHub even if you
-push this whole folder.
-```bat
-python app.py
-```
-Then open the local URL Gradio prints (default `http://0.0.0.0:7860`).
-
-*(If you're using a `uv`-managed venv instead of a plain one and `pip` isn't
-on the PATH inside it, use `uv pip install -r requirements.txt --python .venv\Scripts\python.exe`.)*
-
-(Alternative without `.env`: `set GEMINI_API_KEY=your_key_here` before
-running, or `$env:GEMINI_API_KEY="your_key_here"` in PowerShell.)
-
-## Getting a Gemini API key (free)
-1. Go to https://aistudio.google.com/apikey
-2. Sign in with a Google account and create a key
-3. Gemini has a free tier, so no billing setup needed for a prototype this size
-
-## About the API keys
-The Map tab and the retrieval pipeline work with **no API key**. Try
-`python gap_score.py` or `python agent.py` directly to see the scoring
-engine and the retrieval + tool pipeline on their own.
-
-- `GEMINI_API_KEY` upgrades the Advisor chat from a raw retrieval printout
-  into a natural-language answer with live tool calling. It uses the
-  `google-genai` SDK; the model defaults to `gemini-3.5-flash-lite` and can
-  be changed with the `GEMINI_MODEL` environment variable.
-- `CARTO_KEY` (optional) gives the map CARTO's light basemap. Without it,
-  the map falls back to standard OpenStreetMap tiles.
-
-## File guide
-- `data/riyadh_geo.py`: the original 37 hand-weighted district demand
-  points, the 16 real courier branches, and a loader that adds the other
-  150 districts from `extra_district_boundaries.geojson`
-- `data/district_population.json`: estimated residents for all 187
-  districts
-- `gap_score.py`: deterministic scoring engine: haversine distance, the
-  coverage/capacity/low-priority classification, the candidate-site
-  heuristic and the greedy `recommend_sites` picker. Pure Python + pandas
-  (no geopandas/shapely, which avoids native GDAL installs on Windows)
-- `district_boundaries.py`, `riyadh_district_boundaries.geojson` and
-  `extra_district_boundaries.geojson`: real district polygons for all 187
-  districts (see the module docstring for how they were matched)
-- `rag_store.py`: the 9 source snippets used in the data story + a
-  pure-Python TF-IDF retriever
-- `agent.py`: RAG + tool-use orchestration (Gemini, automatic function
-  calling)
-- `app.py`: the Gradio dashboard tying it all together
+## Built with
+Python, pandas, Gradio, Folium, Gemini API (function calling), TF-IDF
+retrieval (RAG), and Kontur population data processed with GeoPandas.
 
 ## Data sources
 - **District boundaries**: [homaily/Saudi-Arabia-Regions-Cities-and-Districts](https://github.com/homaily/Saudi-Arabia-Regions-Cities-and-Districts),
@@ -132,7 +77,7 @@ engine and the retrieval + tool pipeline on their own.
   (2026-12-01 release, CC BY 4.0), 400 m H3 hexagons overlaid on each
   district polygon by area.
 - **Courier branches**: geocoded from live location search.
-- **Market context**: 9 sourced documents listed in `rag_store.py`.
+- **Market context**: 9 sourced documents from TGA, GASTAT, Knight Frank and others.
 
 ## Known limitations
 - Demand weights for the original 37 districts are a reasoned proxy
