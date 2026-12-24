@@ -65,6 +65,23 @@ rather than inventing numbers. Works with **no API key** too: it falls back
 to a raw retrieval + tool-call printout, so the pipeline is inspectable
 either way.
 
+## How it works
+1. **Map**: drew all 187 Riyadh city districts from their real municipal
+   boundaries and estimated each one's population from Kontur's 400 m
+   population grid.
+2. **Score**: a fixed scoring engine rates every district by distance to
+   the nearest courier branch and by demand, then sorts it into one of the
+   four categories above.
+3. **Recommend**: a greedy picker places the fewest new hubs needed to bring
+   a branch within 5 km of the most people, stopping when the next site
+   would reach fewer than 25,000.
+4. **Ground**: TF-IDF retrieval over 9 sourced market documents.
+5. **Reason**: Gemini calls the scoring tools to answer questions instead
+   of guessing numbers.
+6. **Show**: a Gradio dashboard with the map, recommended sites, candidate
+   sites and the advisor chat. Clicking a recommended site shows its 5 km
+   reach on the map.
+
 ## Built with
 Python, pandas, Gradio, Folium, Gemini API (function calling), TF-IDF
 retrieval (RAG), and Kontur population data processed with GeoPandas.
